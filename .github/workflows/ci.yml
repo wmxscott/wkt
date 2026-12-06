@@ -10,8 +10,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Install bats
-        run: brew install bats-core
+      - name: Install bats and tmux
+        run: brew install bats-core tmux
       - name: Test
         run: bats test
       - name: Smoke test

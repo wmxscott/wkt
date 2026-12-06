@@ -62,8 +62,9 @@ EOF
 
     # STUB_TMUX_FAIL=1 fails every tmux call; a command, like switch-client,
     # fails only that one. display-message -p fills in #{client_name} from
-    # STUB_TMUX_CLIENT and #{session_name} from STUB_TMUX_CURRENT. A killed
-    # session drops out of list-sessions.
+    # STUB_TMUX_CLIENT, #{session_name} from STUB_TMUX_CURRENT and
+    # #{client_theme} from STUB_TMUX_THEME. A killed session drops out of
+    # list-sessions.
     export STUB_TMUX_LOG="$TMP/tmux.log" STUB_TMUX_KILLED="$TMP/tmux.killed"
     cat >"$STUB_BIN/tmux" <<'EOF'
 #!/bin/bash
@@ -82,6 +83,7 @@ case $1 in
         [[ " $* " == *" -p "* ]] || exit 0
         format=${!#}
         format=${format//'#{client_name}'/${STUB_TMUX_CLIENT:-}}
+        format=${format//'#{client_theme}'/${STUB_TMUX_THEME:-}}
         printf '%s\n' "${format//'#{session_name}'/${STUB_TMUX_CURRENT:-}}" ;;
     kill-session ) printf '%s\n' "${3#=}" >>"$STUB_TMUX_KILLED" ;;
 esac
