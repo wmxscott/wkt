@@ -2,7 +2,17 @@
 
 load test_helper
 
+# Looked up before common_setup puts the stubs first on PATH.
+REAL_TMUX=$(command -v tmux || true)
+
 setup() { common_setup; make_origin; }
+
+# A test that sets SCRATCH_TMUX has started that tmux -L server.
+teardown() {
+    [ -n "${SCRATCH_TMUX-}" ] || return 0
+    "$REAL_TMUX" -L "$SCRATCH_TMUX" kill-server 2>/dev/null || true
+    rm -f "/tmp/tmux-$(id -u)/$SCRATCH_TMUX"
+}
 
 @test "no terminal: usage on stderr, exit 2" {
     unset WKT_ASSUME_TTY
@@ -251,6 +261,69 @@ trigger() {
     rm "$HOME/.local/share/theme-monitor/theme-change.trigger"
     run picker_input
     contains "$output" "$LATTE_TEXT"
+}
+
+@test "inside tmux, no usable trigger file: tmux's client theme decides" {
+    unset WKT_THEME
+    make_layout
+    TMUX=stub STUB_TMUX_THEME=dark run picker_input
+    contains "$output" "$MACCHIATO_TEXT"
+    contains "$(tmux_calls)" "display-message -p #{client_theme}"
+    [ ! -e "$STUB_DEFAULTS_LOG" ]
+
+    trigger "$HOME/.local/share" blue
+    TMUX=stub STUB_TMUX_THEME=light STUB_DEFAULTS_STYLE=Dark run picker_input
+    contains "$output" "$LATTE_TEXT"
+    [ ! -e "$STUB_DEFAULTS_LOG" ]
+}
+
+@test "tmux without a light or dark client theme: macOS decides" {
+    unset WKT_THEME
+    make_layout
+    TMUX=stub STUB_DEFAULTS_STYLE=Dark run picker_input
+    contains "$output" "$MACCHIATO_TEXT"
+    contains "$(cat "$STUB_DEFAULTS_LOG")" "read -g AppleInterfaceStyle"
+
+    TMUX=stub STUB_TMUX_FAIL=display-message STUB_DEFAULTS_STYLE=Dark run picker_input
+    contains "$output" "$MACCHIATO_TEXT"
+}
+
+@test "tmux isn't asked for its theme outside tmux or with a trigger file" {
+    unset WKT_THEME
+    make_layout
+    STUB_TMUX_THEME=dark run picker_input
+    contains "$output" "$LATTE_TEXT"
+    lacks "$(tmux_calls)" "client_theme"
+
+    trigger "$HOME/.local/share" light
+    TMUX=stub STUB_TMUX_THEME=dark run picker_input
+    contains "$output" "$LATTE_TEXT"
+    lacks "$(tmux_calls)" "client_theme"
+}
+
+@test "the picked theme reaches the preview, not a tmux server wkt starts" {
+    [ -n "$REAL_TMUX" ] || skip "tmux isn't installed"
+    unset WKT_THEME
+    make_layout
+    cd "$LAYOUT"
+    wkt new -b topic >/dev/null
+    trigger "$HOME/.local/share" dark
+    SCRATCH_TMUX="wkt-bats-$$-$RANDOM"
+    printf '#!/bin/sh\nexec %q -L %q -f /dev/null "$@"\n' "$REAL_TMUX" "$SCRATCH_TMUX" >"$STUB_BIN/tmux"
+    fzf_reply 1 0 "" "" "$(picked "$LAYOUT/topic")"
+    run --separate-stderr wkt --tmux
+    [ "$status" -eq 0 ]
+    contains "$stderr" "attach with: tmux attach -t widget/topic"
+
+    run tmux show-environment -g
+    [ "$status" -eq 0 ]
+    lacks "$output" "WKT_THEME"
+
+    local preview
+    preview=$(fzf_args 1 | grep -A 1 -x -- --preview | tail -n 1)
+    rm "$HOME/.local/share/theme-monitor/theme-change.trigger"
+    run sh -c "${preview//\{4\}/$LAYOUT/topic}"
+    contains "$output" "$MACCHIATO_TEXT"
 }
 
 @test "NO_COLOR: no escapes, icons kept" {
@@ -558,6 +631,7 @@ MACCHIATO_YELLOW="38;2;238;212;159"
     local args
     args=$(fzf_args 1)
     contains "$args" $'--preview\n'
+    contains "$args" "WKT_THEME=dark "
     contains "$args" "bin/wkt __preview {4}"
     contains "$args" $'--preview-window\nright,60%,border-left'
 }

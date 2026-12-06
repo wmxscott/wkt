@@ -63,7 +63,7 @@ tmux is optional too, and wkt only opens a session when you pass `--tmux`. Then,
 The [picker](#the-picker) needs a little more:
 
 - **fzf** 0.59 or newer: `brew install fzf`. Only the picker uses it; every `wkt <command>` works without it.
-- **[wmxscott/theme-monitor](https://github.com/wmxscott/theme-monitor)** lets the picker follow macOS's light and dark mode through its trigger file. Without it, the picker asks macOS when it starts, or you can set `WKT_THEME`.
+- **[wmxscott/theme-monitor](https://github.com/wmxscott/theme-monitor)** lets the picker follow macOS's light and dark mode through its trigger file. Without it, the picker asks tmux when it starts inside tmux, then macOS, or you can set `WKT_THEME`.
 - **A [Nerd Font](https://www.nerdfonts.com)** in your terminal, for the picker's icons.
 
 ## Usage
@@ -126,7 +126,7 @@ wkt() {
 
 `wkt --tmux`, `wkt --herdr` and `wkt <command>` still run as usual.
 
-The picker's colours are Catppuccin Latte in light mode and Macchiato in dark mode. It chooses once when it starts: `WKT_THEME` if it's `light` or `dark`, else theme-monitor's trigger file, else macOS's own setting.
+The picker's colours are Catppuccin Latte in light mode and Macchiato in dark mode. It chooses once when it starts: `WKT_THEME` if it's `light` or `dark`, else theme-monitor's trigger file, else, inside tmux, the mode tmux says your terminal is in (`#{client_theme}`, tmux 3.8 or newer), else macOS's own setting. So on Linux, or without theme-monitor, the picker in a tmux popup still matches a dark terminal.
 
 ### `wkt new`
 
@@ -325,7 +325,7 @@ wkt has no config file. It reads these environment variables:
 | Variable | Default | |
 |---|---|---|
 | `WKT_ROOT` | `~/.herdr/worktrees` | Where worktrees of normal clones go. Must be absolute; a leading `~` is expanded. |
-| `WKT_THEME` | `auto` | The picker's colours: `light`, `dark` or `auto`. `auto` follows theme-monitor's trigger file, else macOS's setting |
+| `WKT_THEME` | `auto` | The picker's colours: `light`, `dark` or `auto`. `auto` follows theme-monitor's trigger file, else tmux's client theme inside tmux, else macOS's setting |
 | `XDG_DATA_HOME` | `~/.local/share` | Where the picker looks for theme-monitor's `theme-monitor/theme-change.trigger` |
 | `NO_COLOR` | *(unset)* | Set to anything to turn off coloured output. The picker keeps its icons. Output is plain whenever it isn't going to a terminal |
 | `TMUX` | *(set by tmux)* | Tells wkt it's inside tmux, so `--tmux` switches your client instead of printing how to attach, and `wkt rm` moves you off a session before closing it. Without `--tmux`, `wkt new` and the picker open nothing, set or not |
