@@ -32,6 +32,34 @@ jobs:
       - name: Formula syntax
         run: ruby -c contrib/wkt.rb
 
+  tmuxkit-selftest:
+    name: tmuxkit selftest
+    runs-on: macos-15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install tmux and fzf
+        run: |
+          brew install tmux fzf
+          tmux -V
+          fzf --version
+      - name: Put this checkout's wkt first on PATH, and install tmuxkit from main
+        run: |
+          echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+          uv tool install git+https://github.com/wmxscott/tmuxkit@main
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - name: Selftest
+        run: |
+          test "$(command -v wkt)" = "$GITHUB_WORKSPACE/bin/wkt"
+          wkt --version
+          tmuxkit --version
+          tmuxkit selftest | tee selftest.out
+          # selftest skips a piece it can't find, and everything on a tmux older than 3.8.
+          grep -q '^ok   wkt --tmux' selftest.out
+
   secrets:
     runs-on: ubuntu-latest
     steps:

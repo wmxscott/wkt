@@ -318,6 +318,15 @@ tmux list-sessions -F $'#{session_name}\t#{@wkt-worktree}\t#{session_path}'
 
 Target a session by its exact name, as in `tmux switch-client -t '=widget/fix-login'`. Without the `=`, tmux falls back to a prefix match, so `widget/fix-login` could reach `widget/fix-login-2`. Commands that take a pane, like `set-option`, need a `:` after it: `-t '=widget/fix-login:'`.
 
+### Used by tmuxkit
+
+[tmuxkit](https://github.com/wmxscott/tmuxkit) calls these commands:
+
+- `wkt --tmux`
+- `wkt --version`
+
+They change only in a major version of wkt. CI runs `tmuxkit selftest` against every change, with this checkout's `wkt` first on `PATH`.
+
 ## Configuration
 
 wkt has no config file. It reads these environment variables:
