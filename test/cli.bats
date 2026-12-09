@@ -7,11 +7,11 @@ setup() { common_setup; }
 @test "--version prints the version" {
     run wkt --version
     [ "$status" -eq 0 ]
-    [ "$output" = "wkt 2.4.0" ]
+    [ "$output" = "wkt 2.5.0" ]
 
     run wkt -V
     [ "$status" -eq 0 ]
-    [ "$output" = "wkt 2.4.0" ]
+    [ "$output" = "wkt 2.5.0" ]
 }
 
 @test "--help names the command it was run as" {
@@ -33,7 +33,7 @@ setup() { common_setup; }
 @test "--help mentions the picker and its theme" {
     run wkt --help
     [ "$status" -eq 0 ]
-    contains "$output" "Pick, make or remove worktrees (needs fzf)"
+    contains "$output" "Pick, make, rename or remove worktrees"
     contains "$output" "WKT_THEME"
 }
 

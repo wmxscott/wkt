@@ -64,11 +64,21 @@ EOF
     # fails only that one. display-message -p fills in #{client_name} from
     # STUB_TMUX_CLIENT, #{session_name} from STUB_TMUX_CURRENT and
     # #{client_theme} from STUB_TMUX_THEME. A killed session drops out of
-    # list-sessions.
+    # list-sessions, and a renamed one shows its new name there and in
+    # #{session_name}.
     export STUB_TMUX_LOG="$TMP/tmux.log" STUB_TMUX_KILLED="$TMP/tmux.killed"
+    export STUB_TMUX_RENAMED="$TMP/tmux.renamed"
     cat >"$STUB_BIN/tmux" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$STUB_TMUX_LOG"
+renamed() {
+    local name=$1 old new
+    [[ -f $STUB_TMUX_RENAMED ]] || { printf '%s' "$name"; return; }
+    while IFS=$'\t' read -r old new; do
+        [[ $name != "$old" ]] || name=$new
+    done <"$STUB_TMUX_RENAMED"
+    printf '%s' "$name"
+}
 if [[ -n ${STUB_TMUX_FAIL:-} && ( $STUB_TMUX_FAIL == 1 || $STUB_TMUX_FAIL == "$1" ) ]]; then
     echo "stub tmux: $1 failed" >&2
     exit 1
@@ -77,14 +87,16 @@ case $1 in
     list-sessions )
         [[ -n ${STUB_TMUX_SESSIONS:-} ]] || exit 0
         while IFS= read -r row; do
-            grep -qxF -e "${row%%$'\t'*}" "$STUB_TMUX_KILLED" 2>/dev/null || printf '%s\n' "$row"
+            grep -qxF -e "${row%%$'\t'*}" "$STUB_TMUX_KILLED" 2>/dev/null ||
+                printf '%s\t%s\n' "$(renamed "${row%%$'\t'*}")" "${row#*$'\t'}"
         done <<<"$STUB_TMUX_SESSIONS" ;;
     display-message )
         [[ " $* " == *" -p "* ]] || exit 0
         format=${!#}
         format=${format//'#{client_name}'/${STUB_TMUX_CLIENT:-}}
         format=${format//'#{client_theme}'/${STUB_TMUX_THEME:-}}
-        printf '%s\n' "${format//'#{session_name}'/${STUB_TMUX_CURRENT:-}}" ;;
+        printf '%s\n' "${format//'#{session_name}'/$(renamed "${STUB_TMUX_CURRENT:-}")}" ;;
+    rename-session ) printf '%s\t%s\n' "${3#=}" "$4" >>"$STUB_TMUX_RENAMED" ;;
     kill-session ) printf '%s\n' "${3#=}" >>"$STUB_TMUX_KILLED" ;;
 esac
 EOF

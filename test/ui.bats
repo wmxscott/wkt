@@ -170,7 +170,7 @@ row_path() { fzf_input 1 | sed -n "${1}p" | cut -f 4; }
     contains "$args" $'--nth\n2'
     contains "$args" $'--delimiter\n\t'
     contains "$args" $'--tabstop\n1'
-    contains "$args" $'--expect\nctrl-n,ctrl-d,ctrl-x'
+    contains "$args" $'--expect\nctrl-n,ctrl-r,ctrl-d,ctrl-x'
     contains "$args" "--print-query"
     contains "$args" $'--ansi\n--layout=reverse\n--height=100%\n--border=none\n--margin=0\n--padding=0\n--no-info'
     contains "$args" $'--with-shell\nsh -c'
@@ -368,12 +368,12 @@ trigger() {
     contains "$(row_for "$CLONE" | cut -f 3)" $'\e[38;2;165;173;203m'
 }
 
-@test "header: two rows of hints, to fit beside the preview" {
+@test "header: three rows of hints, to fit beside the preview" {
     make_layout
     run picker_input
     local header
     header=$(fzf_args 1 | sed $'s/\e\\[[0-9;]*m//g')
-    contains "$header" $'\nj/k move \xc2\xb7 / search \xc2\xb7 \xe2\x86\xb5 open \xc2\xb7 q/esc close\n^n new \xc2\xb7 ^d remove \xc2\xb7 ^x remove merged\n'
+    contains "$header" $'\nj/k move \xc2\xb7 / search \xc2\xb7 \xe2\x86\xb5 open \xc2\xb7 q/esc close\n^n new \xc2\xb7 ^r rename\n^d remove \xc2\xb7 ^x remove merged\n'
 }
 
 LIST_KEYS='j:down,k:up,q:abort'
@@ -1065,6 +1065,158 @@ picked() { printf 'x\t%s\t\t%s' "${1##*/}" "$1"; }
     TMUX=stub run --separate-stderr wkt
     [ "$status" -eq 130 ]
     [ -z "$stderr" ]
+}
+
+# --- renaming --------------------------------------------------------------
+
+@test "ctrl-r: asks for the new name, starting from the branch; renames it as rename does, and the list comes back with the outcome" {
+    make_layout
+    cd "$LAYOUT"
+    wkt new -b topic >/dev/null
+    fzf_reply 1 0 "" ctrl-r "$(picked "$LAYOUT/topic")"
+    fzf_reply 2 0 better
+    fzf_reply 3 130
+    run --separate-stderr wkt
+    [ "$status" -eq 130 ]
+    [ -z "$output" ]
+    [ -z "$stderr" ]
+    [ ! -e "$LAYOUT/topic" ]
+    [ "$(git -C "$LAYOUT/better" branch --show-current)" = better ]
+    contains "$(fzf_args 2)" $'--prompt\nBranch: '
+    contains "$(fzf_args 2)" $'--query\ntopic'
+    contains "$(fzf_args 2)" "Rename worktree"
+    contains "$(fzf_args 2)" "--disabled"
+    contains "$(fzf_input 3 | cut -f 4)" "$LAYOUT/better"
+    contains "$(fzf_args 3)" "✓ topic → better  $LAYOUT/better"
+}
+
+@test "ctrl-r: esc, or the same name, changes nothing" {
+    make_layout
+    cd "$LAYOUT"
+    wkt new -b topic >/dev/null
+    fzf_reply 1 0 "" ctrl-r "$(picked "$LAYOUT/topic")"
+    fzf_reply 2 130
+    fzf_reply 3 0 "" ctrl-r "$(picked "$LAYOUT/topic")"
+    fzf_reply 4 0 topic
+    fzf_reply 5 130
+    run --separate-stderr wkt
+    [ "$status" -eq 130 ]
+    [ "$(fzf_calls)" -eq 5 ]
+    [ "$(git -C "$LAYOUT/topic" branch --show-current)" = topic ]
+    lacks "$(fzf_args 3)" "→"
+    lacks "$(fzf_args 5)" "→"
+    lacks "$(fzf_args 5)" "already"
+}
+
+@test "ctrl-r: a name that isn't valid asks again, saying why" {
+    make_layout
+    cd "$LAYOUT"
+    wkt new -b topic >/dev/null
+    fzf_reply 1 0 "" ctrl-r "$(picked "$LAYOUT/topic")"
+    fzf_reply 2 0 "bad..name"
+    fzf_reply 3 0 better
+    fzf_reply 4 130
+    run --separate-stderr wkt
+    [ "$status" -eq 130 ]
+    contains "$(fzf_args 3)" "'bad..name' is not a valid branch name"
+    contains "$(fzf_args 3)" $'--query\nbad..name'
+    [ -d "$LAYOUT/better" ]
+}
+
+@test "ctrl-r: a refusal comes back as a notice, and the picker carries on" {
+    make_layout
+    cd "$LAYOUT"
+    wkt new -b topic >/dev/null
+    git branch taken
+    fzf_reply 1 0 "" ctrl-r "$(picked "$LAYOUT/topic")"
+    fzf_reply 2 0 taken
+    fzf_reply 3 130
+    run --separate-stderr wkt
+    [ "$status" -eq 130 ]
+    [ -z "$stderr" ]
+    contains "$(fzf_args 3)" "Branch 'taken' already exists."
+    [ "$(git -C "$LAYOUT/topic" branch --show-current)" = topic ]
+}
+
+@test "ctrl-r on a detached worktree or the main checkout: says why without asking" {
+    make_clone
+    cd "$CLONE"
+    git worktree add --quiet --detach "$TMP/loose"
+    fzf_reply 1 0 "" ctrl-r "$(picked "$TMP/loose")"
+    fzf_reply 2 0 "" ctrl-r "$(picked "$CLONE")"
+    fzf_reply 3 130
+    run --separate-stderr wkt
+    [ "$status" -eq 130 ]
+    [ "$(fzf_calls)" -eq 3 ]
+    contains "$(fzf_args 2)" "Detached HEAD; nothing to rename."
+    contains "$(fzf_args 3)" "Refusing to rename the main checkout."
+}
+
+@test "ctrl-r on a worktree whose folder is gone: says so without asking" {
+    make_layout
+    cd "$LAYOUT"
+    wkt new -b topic >/dev/null
+    rm -rf "$LAYOUT/topic"
+    fzf_reply 1 0 "" ctrl-r "$(picked "$LAYOUT/topic")"
+    fzf_reply 2 130
+    run --separate-stderr wkt
+    [ "$status" -eq 130 ]
+    [ "$(fzf_calls)" -eq 2 ]
+    contains "$(fzf_args 2)" "folder is missing"
+}
+
+@test "ctrl-r with an open PR: asks before closing it; only y renames" {
+    make_layout
+    cd "$LAYOUT"
+    wkt new -b topic >/dev/null
+    git -C "$LAYOUT/topic" push --quiet -u origin topic
+    export STUB_GH_PR=$'12\tOPEN\thttps://example.invalid/pull/12'
+    fzf_reply 1 0 "" ctrl-r "$(picked "$LAYOUT/topic")"
+    fzf_reply 2 0 better
+    fzf_reply 3 1 n
+    fzf_reply 4 0 "" ctrl-r "$(picked "$LAYOUT/topic")"
+    fzf_reply 5 0 better
+    fzf_reply 6 1 y
+    fzf_reply 7 130
+    run --separate-stderr wkt
+    [ "$status" -eq 130 ]
+    contains "$(fzf_args 3)" "Close PR #12 and rename? [y/N] "
+    contains "$(fzf_input 3)" "https://example.invalid/pull/12"
+    lacks "$(fzf_args 4)" "→"
+    contains "$(fzf_args 7)" "✓ topic → better"
+    git -C "$ORIGIN" show-ref --verify --quiet refs/heads/better
+    [ -d "$LAYOUT/better" ]
+}
+
+@test "ctrl-r on the worktree you're in: the list comes back with the new name, and still works" {
+    make_layout
+    cd "$LAYOUT"
+    wkt new -b topic >/dev/null
+    cd "$LAYOUT/topic"
+    fzf_reply 1 0 "" ctrl-r "$(picked "$LAYOUT/topic")"
+    fzf_reply 2 0 better
+    fzf_reply 3 0 "" "" "$(picked "$LAYOUT/better")"
+    run --separate-stderr wkt
+    [ "$status" -eq 0 ]
+    [ "$output" = "$LAYOUT/better" ]
+    [ -z "$stderr" ]
+}
+
+@test "ctrl-r on your own tmux session: renames it, and the picker stays open" {
+    make_layout
+    cd "$LAYOUT"
+    wkt new -b topic >/dev/null
+    fzf_reply 1 0 "" ctrl-r "$(picked "$LAYOUT/topic")"
+    fzf_reply 2 0 better
+    fzf_reply 3 130
+    STUB_TMUX_SESSIONS="$(sessions_attached \
+        widget/main "$LAYOUT/main" "$LAYOUT/main" 100 \
+        widget/topic "$LAYOUT/topic" "$LAYOUT/topic" 300)" \
+        STUB_TMUX_CLIENT=$CLIENT STUB_TMUX_CURRENT=widget/topic TMUX=stub run --separate-stderr wkt
+    [ "$status" -eq 130 ]
+    [ "$(fzf_calls)" -eq 3 ]
+    contains "$(tmux_calls)" "rename-session -t =widget/topic widget/better"
+    contains "$(fzf_args 3)" "tmux session renamed to widget/better"
 }
 
 # --- removing --------------------------------------------------------------

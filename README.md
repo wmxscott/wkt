@@ -83,7 +83,7 @@ Every command also takes `--help`.
 
 ### The picker
 
-Run `wkt` on its own, anywhere in a repository, to pick one of its worktrees, make a new one, or remove them. It needs [fzf](#optional-dependencies).
+Run `wkt` on its own, anywhere in a repository, to pick one of its worktrees, make a new one, rename one, or remove them. It needs [fzf](#optional-dependencies).
 
 Each row shows a worktree's branch and folder. An icon at the end marks the worktree you're in, one that has a [tmux session](#finding-a-worktrees-session) or is open in Herdr, one whose folder is gone, or one that's locked. The pane on the right shows the highlighted worktree's upstream, changed files and recent commits.
 
@@ -96,6 +96,7 @@ The picker opens with search off: `j` and `k` move, as the arrow keys do, `q` cl
 | `Enter` | Choose the highlighted worktree |
 | `Ctrl-N` | Make a new worktree, with what you searched for, if anything, as its branch name |
 | `Enter` with no matches | The same as `Ctrl-N` |
+| `Ctrl-R` | [Rename](#renaming-in-the-picker) the highlighted worktree's branch, as `wkt rename` does from inside it |
 | `Ctrl-D` | Remove the highlighted worktree, as `wkt rm -b <branch>` does, after asking |
 | `Ctrl-X` | Remove every merged worktree, as `wkt rm --merged` does, after showing which and asking |
 | `q` / `Esc` | Close the picker |
@@ -107,6 +108,10 @@ A new worktree takes up to three steps:
 3. **Label.** With `--herdr` only: the workspace's label. Leave it blank to let Herdr pick one, or press `Ctrl-O` to not open the worktree in Herdr. `--tmux` adds no step.
 
 `Esc` at any step goes back to the list. In the source step, `q` does too, and while you search, `Esc` first stops the search. After the last step, it runs [`wkt new`](#wkt-new) with your answers.
+
+#### Renaming in the picker
+
+`Ctrl-R` asks for the highlighted worktree's new branch name, starting from the one it has, and runs [`wkt rename`](#wkt-rename) inside that worktree, so its folder, the branch on origin, its Herdr workspace and its tmux session follow. A name that isn't valid asks again; the same name, or `Esc`, changes nothing. If the branch has an open pull request, it asks before renaming, since that closes the PR. The list comes back with the outcome at the top. It won't rename the main checkout of a normal clone, a detached `HEAD`, or a worktree whose folder is gone.
 
 The picker prints the chosen worktree's path and nothing else. `wkt --tmux` opens its [tmux session](#tmux) instead, as `wkt new --tmux` does: inside tmux, it switches you to it, and outside, it says how to attach. `wkt --herdr` opens it as a Herdr workspace. Either way it prints no path, unless the worktree couldn't be opened; then it warns and prints the path. A new worktree opens the same way.
 
@@ -150,7 +155,7 @@ It then prints the worktree's path. With `--tmux`, it also opens the worktree's 
 
 ### `wkt rename`
 
-Run it from inside a worktree to give its branch a new name. It:
+Run it from inside a worktree to give its branch a new name, or press `Ctrl-R` on it in the [picker](#renaming-in-the-picker). It:
 
 1. Renames the branch on origin, if it was pushed. When origin is on GitHub and [`gh`](https://cli.github.com) is installed, it uses GitHub's branch-rename API. Otherwise, or if that fails, it pushes the new name and deletes the old one.
 2. Renames the local branch and moves the worktree folder to match.

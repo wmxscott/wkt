@@ -6,7 +6,7 @@
 emulate -R zsh
 setopt err_exit pipe_fail
 
-VERSION=2.4.0
+VERSION=2.5.0
 PROG=${0:t}
 SELF=${0:A}
 
@@ -58,9 +58,10 @@ worktree opens as a tmux session or a Herdr workspace. rename and rm keep
 an open workspace or session in step.
 
 Commands:
-  (no command) [--tmux | --herdr] Pick, make or remove worktrees (needs fzf),
-                                  printing the picked one's path, or with
-                                  --tmux or --herdr, opening it there
+  (no command) [--tmux | --herdr] Pick, make, rename or remove worktrees
+                                  (needs fzf), printing the picked one's
+                                  path, or with --tmux or --herdr, opening
+                                  it there
   setup <repo-url>                Clone <repo-url> into a .bare worktree layout
                                   in the current (empty) directory
   adopt                           Turn the current clone into a .bare worktree
@@ -798,6 +799,19 @@ cmd_new() {
     typeset -g WKT_PATH=$target_path WKT_OPENED=$opened
 }
 
+# open_pr <branch> [<folder>]: true if gh finds an open pull request for the
+# branch, asking from the folder; its number and URL in PR_NUMBER and PR_URL.
+typeset -g PR_NUMBER= PR_URL=
+open_pr() {
+    local line="" state=""
+    PR_NUMBER= PR_URL=
+    command -v gh >/dev/null 2>&1 || return 1
+    line=$(cd -- "${2:-.}" && gh pr view "$1" --json number,state,url --jq '[.number,.state,.url]|@tsv' 2>/dev/null || true)
+    [[ -n $line ]] || return 1
+    IFS=$'\t' read -r PR_NUMBER state PR_URL <<<"$line"
+    [[ $state == OPEN ]]
+}
+
 cmd_rename() {
     wants_help "$@" && { usage_rename; exit 0; }
     take_open_flags rename "$@"
@@ -863,20 +877,11 @@ cmd_rename() {
     fi
 
     if [[ $has_remote_branch -eq 1 ]]; then
-        local pr_line="" pr_number="" pr_state="" pr_url="" pr_open=0
-        if command -v gh >/dev/null 2>&1; then
-            pr_line=$(gh pr view "$old_branch" --json number,state,url --jq '[.number,.state,.url]|@tsv' 2>/dev/null || true)
-            if [[ -n "$pr_line" ]]; then
-                IFS=$'\t' read -r pr_number pr_state pr_url <<< "$pr_line"
-                [[ "$pr_state" == "OPEN" ]] && pr_open=1
-            fi
-        fi
-
         # Neither GitHub's branch-rename API nor push+delete keeps an open PR
         # attached to the renamed branch; GitHub closes it. Only the rename
         # button in GitHub's web UI migrates an open PR.
-        if [[ $pr_open -eq 1 && $auto_yes -eq 0 ]]; then
-            warn "PR #$pr_number is open for '$old_branch' ($pr_url)."
+        if (( ! auto_yes )) && open_pr "$old_branch"; then
+            warn "PR #$PR_NUMBER is open for '$old_branch' ($PR_URL)."
             print -ru2 -- "  Renaming the remote branch will close that PR: GitHub doesn't carry an open"
             print -ru2 -- "  PR across a branch rename done with git or gh, so you'd need a new PR."
             print -ru2 -- "  To keep the PR, rename the branch in GitHub's web UI instead, then run"
@@ -1521,13 +1526,13 @@ ui_preview() {
     done
 }
 
-# ui_ask <prompt> <default> <hints> [<notice>] [<fzf args>...]: an input
-# line of the new-worktree steps. The answer goes in UI_QUERY, and the key
-# in UI_KEY when --expect is passed. Returns 130 on Esc.
+# ui_ask <title> <prompt> <default> <hints> [<notice>] [<fzf args>...]: an
+# input line. The answer goes in UI_QUERY, and the key in UI_KEY when
+# --expect is passed. Returns 130 on Esc.
 ui_ask() {
-    local prompt=$1 default=$2 hints=$3 notice=${4-} out st=0
-    shift $(( $# < 4 ? $# : 4 ))
-    ui_header "$hints" "New worktree" "$notice"
+    local title=$1 prompt=$2 default=$3 hints=$4 notice=${5-} out st=0
+    shift $(( $# < 5 ? $# : 5 ))
+    ui_header "$hints" "$title" "$notice"
     out=$(ui_fzf "$prompt" "$REPLY" --print-query --disabled --query "$default" "$@" </dev/null) || st=$?
     (( st != 130 )) || return 130
     (( st == 0 || st == 1 )) || die "fzf exited with status $st."
@@ -1572,7 +1577,7 @@ ui_new() {
     local branch=$1 notice="" hints="$UI_ENTER accept · esc discards"
     UI_BACK=1
     while true; do
-        ui_ask 'Branch: ' "$branch" "$hints" "$notice" || return 0
+        ui_ask "New worktree" 'Branch: ' "$branch" "$hints" "$notice" || return 0
         branch=$UI_QUERY notice=""
         [[ -n $branch ]] || continue
         git check-ref-format --branch "$branch" >/dev/null 2>&1 && break
@@ -1596,7 +1601,7 @@ ui_new() {
     fi
 
     if [[ $OPEN_IN == herdr ]]; then
-        ui_ask 'Label: ' "" "$UI_ENTER accept · ^o don't open in Herdr · esc discards" "" \
+        ui_ask "New worktree" 'Label: ' "" "$UI_ENTER accept · ^o don't open in Herdr · esc discards" "" \
             --expect ctrl-o || return 0
         if [[ $UI_KEY != ctrl-o ]]; then
             args+=(--herdr)
@@ -1644,6 +1649,47 @@ ui_run() {
         ui_paint red "$UI_ICO_ALERT ${line:-${lines[1]-}}"
     fi
     UI_NOTICE=$REPLY
+}
+
+# ui_rename <worktree-path>: Ctrl-R: ask for the new branch name, and before
+# closing an open pull request, then rename as wkt rename does from inside it.
+ui_rename() {
+    local wt=$1 branch git_dir new notice="" hints="$UI_ENTER rename · esc cancels"
+    if [[ ! -d $wt ]]; then
+        ui_paint red "$UI_ICO_ALERT ${wt:t}: the folder is missing"
+        UI_NOTICE=$REPLY
+        return 0
+    fi
+    branch=$(git -C "$wt" branch --show-current 2>/dev/null || true)
+    git_dir=$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null || true)
+    if [[ -n $git_dir && ${git_dir:A} == "$(common_git_dir)" ]]; then
+        ui_paint red "$UI_ICO_ALERT Refusing to rename the main checkout."
+        UI_NOTICE=$REPLY
+        return 0
+    elif [[ -z $branch ]]; then
+        ui_paint red "$UI_ICO_ALERT Detached HEAD; nothing to rename."
+        UI_NOTICE=$REPLY
+        return 0
+    fi
+
+    new=$branch
+    while true; do
+        ui_ask "Rename worktree" 'Branch: ' "$new" "$hints" "$notice" || return 0
+        new=$UI_QUERY notice=""
+        [[ -n $new ]] || continue
+        [[ $new != "$branch" ]] || return 0
+        git check-ref-format --branch "$new" >/dev/null 2>&1 && break
+        ui_paint red "$UI_ICO_ALERT '$new' is not a valid branch name"
+        notice=$REPLY
+    done
+
+    if git -C "$wt" show-ref --verify --quiet "refs/remotes/origin/$branch" && open_pr "$branch" "$wt"; then
+        ui_confirm "Rename worktree" "Close PR #$PR_NUMBER and rename?" \
+            "PR #$PR_NUMBER is open for $branch: $PR_URL" \
+            "GitHub closes an open PR when its branch is renamed with git or gh." \
+            "To keep it, rename the branch in GitHub's web UI, then here." || return 0
+    fi
+    ui_run "$wt" cmd_rename -y -b "$new"
 }
 
 # ui_rm <worktree-path>: Ctrl-D: ask, then remove the worktree as
@@ -1707,7 +1753,7 @@ cmd_ui() {
     ui_theme
     local common_dir session="" header out st wt branch
     # A second row of hints, so that they fit beside the preview.
-    local actions="^n new · ^d remove · ^x remove merged"
+    local actions="^n new · ^r rename"$'\n'"^d remove · ^x remove merged"
     common_dir=$(common_git_dir)
     if [[ -n ${TMUX-} ]]; then
         IFS=$'\t' read -r TMUX_CLIENT session \
@@ -1727,7 +1773,7 @@ cmd_ui() {
             "↑/↓ move · $UI_ENTER open · esc back"$'\n'"$actions" "" "$UI_NOTICE"
         header=$REPLY UI_NOTICE=
         local -a args=("${UI_LIST[@]}" --delimiter $'\t' --with-nth 1..3 --nth 2 --tabstop 1
-            --expect ctrl-n,ctrl-d,ctrl-x --print-query
+            --expect ctrl-n,ctrl-r,ctrl-d,ctrl-x --print-query
             --preview "WKT_THEME=$UI_THEME ${(q)SELF} __preview {4}" --preview-window 'right,60%,border-left')
         (( UI_AT <= 1 )) || args+=(--bind "load:pos($UI_AT)")
 
@@ -1740,6 +1786,11 @@ cmd_ui() {
         wt=${UI_SEL##*$'\t'}
 
         case $UI_KEY in
+            ctrl-r )
+                [[ -z $UI_SEL ]] || ui_rename "$wt"
+                [[ -z $session ]] ||
+                    session=$(tmux display-message ${TMUX_CLIENT:+-t$TMUX_CLIENT} -p '#{session_name}' 2>/dev/null || true)
+                continue ;;
             ctrl-d ) [[ -z $UI_SEL ]] || ui_rm "$wt"; continue ;;
             ctrl-x ) ui_merged; continue ;;
         esac
